@@ -12,21 +12,39 @@ This project collects compressor data, analyses it on AWS and raises an alert wh
 
 Simulator -> AWS IoT Core (MQTT) -> Lambda -> S3 + DynamoDB -> detection Lambda -> API Gateway -> React dashboard
 
-Infrastructure as code with Terraform, CI/CD with GitHub Actions, region eu-central-1.
+Infrastructure as code with Terraform, CI/CD with GitHub Actions, region eu-north-1 (Stockholm).
 
 ## Status
 
 - [x] Factory simulator
-- [ ] AWS IoT Core ingestion
+- [x] AWS IoT Core ingestion
 - [ ] Storage (S3, DynamoDB)
 - [ ] Leak detection (rule based, then Isolation Forest)
 - [ ] API and dashboard
 - [ ] Terraform and CI/CD
 
-## Run the simulator
+## Setup
+
+1. Create an AWS IoT Thing and download its certificate, private key and Amazon Root CA 1.
+2. Save them in a `certs/` folder as `device.pem.crt`, `private.pem.key` and `AmazonRootCA1.pem`. The folder is git-ignored, so keys are never published.
+3. Install the dependency:
 
 ```
-cd simulator
-python3 simulator.py --count 5 --interval 1 --speed 100
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r simulator/requirements.txt
 ```
-# compressed-air-leak-detection
+
+## Run the simulator
+
+Print readings only:
+
+```
+python3 simulator/simulator.py --count 5 --interval 1 --speed 100
+```
+
+Publish to AWS IoT Core (watch the messages in the MQTT test client, topic `factory/compressors/#`):
+
+```
+python3 simulator/simulator.py --publish --endpoint YOUR-ENDPOINT --count 5 --interval 1 --speed 1
+```
