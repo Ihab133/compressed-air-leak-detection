@@ -9,12 +9,18 @@ Usage examples:
     python simulator.py --count 20
     python simulator.py --interval 10 --speed 1
     python simulator.py --interval 30 --speed 720   # 1 real second = 12 simulated minutes
+
+Publish to AWS IoT Core instead of printing:
+    python simulator.py --publish --endpoint YOUR-ENDPOINT --count 5 --interval 1 --speed 1
 """
 import argparse
 import json
 import random
 import time
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+CERTS = Path(__file__).resolve().parent.parent / "certs"
 
 
 class Compressor:
@@ -47,6 +53,32 @@ class Compressor:
         }
 
 
+def make_mqtt_client(endpoint, client_id):
+    """Connect to AWS IoT Core over MQTT with TLS, using the device certificate."""
+    import ssl
+    import paho.mqtt.client as mqtt
+
+    client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=client_id)
+    client.tls_set(
+        ca_certs=str(CERTS / "AmazonRootCA1.pem"),
+        certfile=str(CERTS / "device.pem.crt"),
+        keyfile=str(CERTS / "private.pem.key"),
+        tls_version=ssl.PROTOCOL_TLS_CLIENT,
+    )
+    client.connect(endpoint, 8883, keepalive=60)
+    client.loop_start()
+
+    # Wait until AWS confirms the connection, so we never send into the void.
+    for _ in range(100):
+        if client.is_connected():
+            print("Connected to AWS IoT Core", flush=True)
+            return client
+        time.sleep(0.1)
+    client.loop_stop()
+    raise SystemExit("Could not connect to AWS IoT Core within 10 seconds. "
+                     "Check the endpoint, the certificate files in certs/, and the policy.")
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--interval", type=float, default=30, help="simulated seconds between readings")
@@ -54,7 +86,13 @@ def main():
     p.add_argument("--count", type=int, default=0, help="stop after N rounds (0 = run forever)")
     p.add_argument("--start", default=None, help="start time, ISO format (default: next Monday 00:00 UTC)")
     p.add_argument("--seed", type=int, default=None)
+    p.add_argument("--publish", action="store_true", help="send to AWS IoT Core instead of printing")
+    p.add_argument("--endpoint", default=None, help="AWS IoT device data endpoint")
+    p.add_argument("--topic-prefix", default="factory/compressors")
     args = p.parse_args()
+
+    if args.publish and not args.endpoint:
+        p.error("--publish needs --endpoint")
 
     if args.seed is not None:
         random.seed(args.seed)
@@ -72,14 +110,27 @@ def main():
         Compressor("C3", leak_start_day=8),    # leak begins on day 8
     ]
 
+    client = make_mqtt_client(args.endpoint, "compressor-sim") if args.publish else None
+
     rounds = 0
     while args.count == 0 or rounds < args.count:
         day = (now - sim_start).days
         for c in compressors:
-            print(json.dumps(c.read(now, day)), flush=True)
+            reading = c.read(now, day)
+            message = json.dumps(reading)
+            if client:
+                info = client.publish(f"{args.topic_prefix}/{c.cid}", message, qos=1)
+                info.wait_for_publish(timeout=10)
+                if not info.is_published():
+                    print(f"WARNING: message for {c.cid} was not confirmed by AWS", flush=True)
+            print(message, flush=True)
         now += timedelta(seconds=args.interval)
         rounds += 1
         time.sleep(max(args.interval / args.speed, 0))
+
+    if client:
+        client.loop_stop()
+        client.disconnect()
 
 
 if __name__ == "__main__":
