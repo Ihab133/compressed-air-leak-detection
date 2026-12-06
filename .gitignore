@@ -6,3 +6,7 @@ node_modules/
 .terraform/
 *.tfstate*
 .env
+certs/
+*.pem
+*.key
+*.crt
