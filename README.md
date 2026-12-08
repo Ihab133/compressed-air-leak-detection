@@ -23,6 +23,8 @@ Infrastructure as code with Terraform, CI/CD with GitHub Actions, region eu-nort
 - [ ] API and dashboard
 - [ ] Terraform and CI/CD
 
+![MQTT test client](docs/mqtt-test-client.png)
+
 ## Setup
 
 1. Create an AWS IoT Thing and download its certificate, private key and Amazon Root CA 1.
