@@ -25,6 +25,57 @@ Infrastructure as code with Terraform, CI/CD with GitHub Actions, region eu-nort
 
 ![MQTT test client](docs/mqtt-test-client.png)
 
+## Sensors and data
+
+Each simulated compressor reports three measurements plus a production signal. In a real plant, the values would come from field sensors read by a gateway (for example over Modbus or OPC UA) and forwarded to the cloud.
+
+| Signal | Measures | Unit | Real-world equivalent | Simulated behaviour |
+|---|---|---|---|---|
+| `flow_m3_min` | Air flow leaving the compressor | m³/min | Thermal mass flow meter | 4 to 6 while producing, about 0 to 0.05 when idle, plus noise |
+| `pressure_bar` | Line pressure | bar | Pressure transmitter | Around 6.8 with small random noise |
+| `power_kw` | Electrical power of the compressor | kW | Energy meter | Flow multiplied by 6.5 kW per m³/min |
+| `production_active` | Is the factory producing | true / false | Signal from the line control system | True Monday to Friday, 06:00 to 22:00 |
+
+### Simulated compressors
+
+| ID | Behaviour |
+|---|---|
+| C1 | Healthy, never leaks |
+| C2 | Leak starts on simulated day 3 |
+| C3 | Leak starts on simulated day 8 |
+
+A leak adds extra flow that grows by 0.05 m³/min per day, up to 0.6 m³/min. It is easiest to see when the factory is idle, because the flow should then be close to zero.
+
+### Message format
+
+One JSON message per compressor per reading, about 200 bytes:
+
+```
+{
+  "compressor_id": "C2",
+  "timestamp": "2026-12-14T03:00:00+00:00",
+  "flow_m3_min": 0.32,
+  "pressure_bar": 6.8,
+  "power_kw": 2.08,
+  "production_active": false
+}
+```
+
+### Sending frequency and volume
+
+- Default: one reading per compressor every 30 seconds (`--interval`), all signals sent together in one message.
+- Topic: `factory/compressors/<compressor_id>`, for example `factory/compressors/C2`, sent over MQTT with QoS 1.
+- Volume: 2,880 messages per compressor per day, so about 8,640 per day for three compressors (roughly 1.7 MB of raw data per day). This is a very small load for AWS IoT Core.
+
+### Why leaks matter (example)
+
+A leak of 0.6 m³/min that runs all year wastes about 3.9 kW (0.6 x 6.5), which is about 34,000 kWh per year. At an assumed 0.20 EUR per kWh, that is roughly 6,800 EUR per year for a single leak.
+
+### Planned detection
+
+1. Rule based: when `production_active` is false and `flow_m3_min` stays above a threshold (about 0.1 m3/min), raise a leak alert.
+2. Model based: an Isolation Forest to find unusual behaviour that the simple rule misses.
+
 ## Setup
 
 1. Create an AWS IoT Thing and download its certificate, private key and Amazon Root CA 1.
