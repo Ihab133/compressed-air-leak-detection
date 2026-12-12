@@ -21,7 +21,7 @@ Infrastructure as code with Terraform, CI/CD with GitHub Actions, region eu-nort
 - [x] Factory simulator
 - [x] AWS IoT Core ingestion
 - [x] Raw history in S3 (via IoT Rule)
-- [ ] Latest status in DynamoDB
+- [x] Latest status in DynamoDB
 - [ ] Leak detection (rule based, then Isolation Forest)
 - [ ] API and dashboard
 - [ ] Terraform and CI/CD
