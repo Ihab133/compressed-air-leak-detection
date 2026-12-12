@@ -10,9 +10,13 @@ This project collects compressor data, analyses it on AWS and raises an alert wh
 
 ## Architecture
 
-Simulator -> AWS IoT Core (MQTT) -> IoT Rule -> S3 (raw history)
+```
+Simulator -> AWS IoT Core (MQTT) -> IoT Rules -> S3 (raw history)
+                                              -> DynamoDB compressor_status (latest status)
+                                              -> DynamoDB leak_alerts (detected leaks)
+```
 
-Planned next: IoT Rule -> DynamoDB (latest status) -> detection Lambda -> API Gateway -> React dashboard
+Planned next: API (Lambda + API Gateway) -> React dashboard.
 
 Infrastructure as code with Terraform, CI/CD with GitHub Actions, region eu-north-1 (Stockholm).
 
@@ -22,7 +26,8 @@ Infrastructure as code with Terraform, CI/CD with GitHub Actions, region eu-nort
 - [x] AWS IoT Core ingestion
 - [x] Raw history in S3 (via IoT Rule)
 - [x] Latest status in DynamoDB
-- [ ] Leak detection (rule based, then Isolation Forest)
+- [x] Leak detection, rule based
+- [ ] Leak detection, Isolation Forest model
 - [ ] API and dashboard
 - [ ] Terraform and CI/CD
 
@@ -74,23 +79,52 @@ One JSON message per compressor per reading, about 200 bytes:
 
 A leak of 0.6 m³/min that runs all year wastes about 3.9 kW (0.6 x 6.5), which is about 34,000 kWh per year. At an assumed 0.20 EUR per kWh, that is roughly 6,800 EUR per year for a single leak.
 
-## Data storage
+## Data storage and processing
 
-An IoT Rule listens to `factory/compressors/+` and saves every message as one JSON file in an S3 bucket (private, public access blocked). The rule uses an IAM role that only allows writing to that bucket.
+Three IoT Rules listen to `factory/compressors/+`. Each has its own IAM role that only allows writing to its target.
 
-File layout:
+| Rule | Condition | Target |
+|---|---|---|
+| `save_readings_to_s3` | every message | S3 bucket, one JSON file per message |
+| `save_latest_to_dynamodb` | every message | table `compressor_status`, key `compressor_id`, so each compressor keeps only its newest reading |
+| `detect_idle_leak` | idle factory and flow above 0.1 m³/min | table `leak_alerts`, keys `compressor_id` and `timestamp`, so alerts pile up as a list |
+
+S3 file layout (private bucket, public access blocked):
 
 ```
 raw/<date>/<compressor_id>/<timestamp>.json
 raw/2026-12-12/C2/1765550000000.json
 ```
 
-The date folders make it easy to read one day or one compressor at a time. S3 keeps the full history, which leak detection and model training need.
+S3 keeps the full history for later analysis and model training. DynamoDB serves fast lookups for the dashboard.
 
-## Planned detection
+## Leak detection
 
-1. Rule based: when `production_active` is false and `flow_m3_min` stays above a threshold (about 0.1 m3/min), raise a leak alert.
-2. Model based: an Isolation Forest to find unusual behaviour that the simple rule misses.
+### Version 1: rule based (done)
+
+The rule `detect_idle_leak` runs on every message:
+
+```
+SELECT *, 'idle_flow_above_threshold' AS alert_type
+FROM 'factory/compressors/+'
+WHERE production_active = false AND flow_m3_min > 0.1
+```
+
+Idea: when nothing is producing, air flow should be close to zero. An idle healthy compressor shows 0 to about 0.05 m³/min, so 0.1 is above normal noise.
+
+Test with fast-forwarded time (one reading per simulated hour, about 12 days in 5 minutes):
+
+```
+python3 simulator/simulator.py --publish --endpoint YOUR-ENDPOINT --count 300 --interval 3600 --speed 3600
+```
+
+Result: `leak_alerts` contains alerts for C2 and C3 once their leaks have grown past the threshold, and none for the healthy C1.
+
+Known limit: each message is judged alone, so one noisy reading above the threshold would raise an alert. A later version will require several readings in a row.
+
+### Version 2: model based (planned)
+
+An Isolation Forest to find unusual behaviour that the simple rule misses.
 
 ## Setup
 
