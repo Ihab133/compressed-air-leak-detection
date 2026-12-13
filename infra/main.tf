@@ -38,3 +38,14 @@ resource "aws_dynamodb_table" "alerts" {
     type = "S"
   }
 }
+resource "aws_s3_bucket" "readings" {
+  bucket = "ihab-leak-detection-readings-tf-2026"
+}
+
+resource "aws_s3_bucket_public_access_block" "readings" {
+  bucket                  = aws_s3_bucket.readings.id
+  block_public_acls       = true
+  block_public_policy     = true
+  ignore_public_acls      = true
+  restrict_public_buckets = true
+}
