@@ -1,119 +1,144 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<meta charset="utf-8">
+<meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Compressed Air Leak Detection</title>
 <style>
-  body { font-family: -apple-system, Segoe UI, Roboto, sans-serif; margin: 0; background: #f4f6f8; color: #1f2933; }
-  header { background: #1f2933; color: white; padding: 16px 24px; }
+  body { font-family: system-ui, sans-serif; margin: 0; background: #f4f6f8; color: #1d2733; }
+  header { background: #15324d; color: #fff; padding: 16px 24px; }
   header h1 { margin: 0; font-size: 20px; }
-  header p { margin: 4px 0 0; font-size: 13px; color: #9aa5b1; }
-  main { max-width: 1000px; margin: 24px auto; padding: 0 16px; }
-  h2 { font-size: 16px; margin: 28px 0 12px; }
-  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
-  .card { background: white; border-radius: 10px; padding: 16px; border-left: 6px solid #2f9e44; box-shadow: 0 1px 3px rgba(0,0,0,.1); }
-  .card.leak { border-left-color: #e03131; }
-  .card.warn { border-left-color: #f59f00; }
-  .card h3 { margin: 0 0 4px; font-size: 18px; }
-  .pill { display: inline-block; font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: #d3f9d8; color: #2b8a3e; }
-  .leak .pill { background: #ffe3e3; color: #c92a2a; }
-  .warn .pill { background: #fff3bf; color: #e67700; }
-  .metrics { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; margin: 14px 0 8px; }
-  .metric .value { font-size: 20px; font-weight: 600; }
-  .metric .label { font-size: 11px; color: #7b8794; text-transform: uppercase; }
-  .meta { font-size: 12px; color: #7b8794; }
-  table { width: 100%; border-collapse: collapse; background: white; border-radius: 10px; overflow: hidden; box-shadow: 0 1px 3px rgba(0,0,0,.1); }
-  th, td { text-align: left; padding: 10px 14px; font-size: 14px; border-bottom: 1px solid #e4e7eb; }
-  th { background: #e4e7eb; font-size: 12px; text-transform: uppercase; color: #52606d; }
-  #status { font-size: 12px; color: #7b8794; margin-top: 16px; }
-  #status.error { color: #c92a2a; }
+  header p { margin: 4px 0 0; font-size: 13px; opacity: .8; }
+  main { max-width: 1000px; margin: 0 auto; padding: 20px; }
+  h2 { font-size: 16px; margin: 24px 0 10px; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px; }
+  .card { background: #fff; border-radius: 10px; padding: 16px; border: 2px solid #dde3ea; }
+  .card.alarm { border-color: #c62828; background: #fdecec; }
+  .card h3 { margin: 0 0 4px; font-size: 17px; }
+  .badge { display: inline-block; font-size: 12px; padding: 2px 8px; border-radius: 10px; background: #e3f2e5; color: #1b5e20; }
+  .card.alarm .badge { background: #c62828; color: #fff; }
+  .row { display: flex; justify-content: space-between; padding: 5px 0; border-bottom: 1px solid #eef1f4; font-size: 14px; }
+  .row:last-child { border-bottom: none; }
+  .why { font-size: 13px; margin-top: 10px; color: #7a1c1c; }
+  .note { font-size: 12px; color: #667; margin-top: 8px; }
+  table { width: 100%; border-collapse: collapse; background: #fff; border-radius: 10px; overflow: hidden; font-size: 14px; }
+  th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid #eef1f4; }
+  th { background: #eef1f4; font-size: 13px; }
+  #status { font-size: 12px; color: #667; margin-top: 14px; }
 </style>
 </head>
 <body>
 <header>
   <h1>Compressed Air Leak Detection</h1>
-  <p>Simulated factory data on AWS</p>
+  <p>Live status and alerts from AWS (IoT Core, Lambda, DynamoDB)</p>
 </header>
 <main>
   <h2>Compressors</h2>
-  <div class="cards" id="cards"></div>
+  <div id="cards" class="cards">Loading...</div>
+
   <h2>Latest alerts</h2>
   <table>
-    <thead><tr><th>Time</th><th>Compressor</th><th>Flow (m³/min)</th><th>Type</th></tr></thead>
-    <tbody id="alerts"></tbody>
+    <thead><tr><th>Time</th><th>Compressor</th><th>What happened</th></tr></thead>
+    <tbody id="alerts"><tr><td colspan="3">Loading...</td></tr></tbody>
   </table>
-  <div id="status">Loading...</div>
+  <div id="status"></div>
 </main>
 
 <script>
-  const API_URL = "https://wflkh5k4ti.execute-api.eu-north-1.amazonaws.com";
-  const IDLE_THRESHOLD = 0.1;
-  const REFRESH_SECONDS = 5;
+// Put your API Invoke URL here, with no slash at the end.
+const API_URL = "https://wflkh5k4ti.execute-api.eu-north-1.amazonaws.com";
+const REFRESH_SECONDS = 10;
 
-  function esc(value) {
-    const div = document.createElement("div");
-    div.textContent = String(value);
-    return div.innerHTML;
+const ALARM_TEXT =
+  "This compressor has not been resting. A healthy compressor is switched off " +
+  "about half of the time. Over the last 3 hours it was off for less than 5% " +
+  "of the time, which is the pattern seen during real air leaks.";
+
+function esc(v) {
+  return String(v).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+}
+function num(v, d) { return (typeof v === "number") ? v.toFixed(d) : "n/a"; }
+function row(label, value) {
+  return '<div class="row"><span>' + esc(label) + '</span><strong>' + esc(value) + '</strong></div>';
+}
+
+function motorState(amps) {
+  if (typeof amps !== "number") return "Unknown";
+  if (amps < 1) return "Resting (motor off)";
+  if (amps < 5.5) return "Running, not loaded";
+  return "Under load";
+}
+
+function renderCard(c) {
+  const alarm = c.alarm_active === true;
+  const isReal = c.source === "MetroPT-3";
+  let body = "";
+
+  if (isReal) {
+    body += row("State", motorState(c.Motor_current));
+    body += row("Motor current", num(c.Motor_current, 2) + " A");
+    body += row("Tank pressure", num(c.Reservoirs, 2) + " bar");
+    body += row("Oil temperature", num(c.Oil_temperature, 1) + " °C");
+    body += row("Data time", c.timestamp || "n/a");
+    body += '<div class="note">Real data from the MetroPT-3 metro compressor, replayed into AWS.</div>';
+  } else {
+    // Simulator compressor: show every simple field we get
+    const skip = ["compressor_id", "alarm_active"];
+    Object.keys(c).sort().forEach(k => {
+      if (skip.includes(k)) return;
+      const v = c[k];
+      body += row(k, typeof v === "number" ? v.toFixed(2) : v);
+    });
+    body += '<div class="note">Simulated compressor.</div>';
   }
 
-  function cardState(c, alertCount) {
-    if (c.production_active === false && c.flow_m3_min > IDLE_THRESHOLD) {
-      return { css: "leak", label: "LEAK SUSPECTED" };
-    }
-    if (alertCount > 0) {
-      return { css: "warn", label: "Past alerts: " + alertCount };
-    }
-    return { css: "", label: "Healthy" };
+  return '<div class="card' + (alarm ? " alarm" : "") + '">' +
+    '<h3>' + esc(c.compressor_id) + '</h3>' +
+    '<span class="badge">' + (alarm ? "ALARM" : "OK") + '</span>' +
+    body +
+    (alarm ? '<div class="why">' + esc(ALARM_TEXT) + '</div>' : "") +
+    '</div>';
+}
+
+function describeAlert(a) {
+  if (a.alert_type === "not_resting") {
+    const share = typeof a.off_share === "number" ? (a.off_share * 100).toFixed(1) + "%" : "n/a";
+    return "Not resting: the compressor was off only " + share +
+           " of the last " + (a.window_hours || 3) + " hours.";
   }
-
-  function render(compressors, alerts) {
-    const counts = {};
-    alerts.forEach(a => { counts[a.compressor_id] = (counts[a.compressor_id] || 0) + 1; });
-
-    document.getElementById("cards").innerHTML = compressors.map(c => {
-      const s = cardState(c, counts[c.compressor_id] || 0);
-      return `
-        <div class="card ${s.css}">
-          <h3>${esc(c.compressor_id)} <span class="pill">${esc(s.label)}</span></h3>
-          <div class="metrics">
-            <div class="metric"><div class="value">${esc(c.flow_m3_min)}</div><div class="label">Flow m³/min</div></div>
-            <div class="metric"><div class="value">${esc(c.pressure_bar)}</div><div class="label">Pressure bar</div></div>
-            <div class="metric"><div class="value">${esc(c.power_kw)}</div><div class="label">Power kW</div></div>
-          </div>
-          <div class="meta">Factory: ${c.production_active ? "producing" : "idle"} | Last reading: ${esc(c.timestamp)}</div>
-        </div>`;
-    }).join("");
-
-    const rows = alerts.slice(0, 20).map(a => `
-      <tr>
-        <td>${esc(a.timestamp)}</td>
-        <td>${esc(a.compressor_id)}</td>
-        <td>${esc(a.flow_m3_min)}</td>
-        <td>${esc(a.alert_type || "")}</td>
-      </tr>`).join("");
-    document.getElementById("alerts").innerHTML = rows || '<tr><td colspan="4">No alerts</td></tr>';
+  if (typeof a.flow_m3_min === "number") {
+    return "Air flowing while production is idle: " + a.flow_m3_min.toFixed(2) + " m3/min.";
   }
+  return a.alert_type ? String(a.alert_type) : "Alert";
+}
 
-  async function refresh() {
-    const status = document.getElementById("status");
-    try {
-      const [cRes, aRes] = await Promise.all([
-        fetch(API_URL + "/compressors"),
-        fetch(API_URL + "/alerts"),
-      ]);
-      if (!cRes.ok || !aRes.ok) throw new Error("API returned an error");
-      render(await cRes.json(), await aRes.json());
-      status.className = "";
-      status.textContent = "Updated " + new Date().toLocaleTimeString() + ", refreshing every " + REFRESH_SECONDS + " seconds";
-    } catch (err) {
-      status.className = "error";
-      status.textContent = "Could not load data: " + err.message;
-    }
+async function load() {
+  try {
+    const [cRes, aRes] = await Promise.all([
+      fetch(API_URL + "/compressors"),
+      fetch(API_URL + "/alerts")
+    ]);
+    const compressors = await cRes.json();
+    const alerts = await aRes.json();
+
+    document.getElementById("cards").innerHTML =
+      compressors.length ? compressors.map(renderCard).join("") : "No compressors yet.";
+
+    document.getElementById("alerts").innerHTML = alerts.length
+      ? alerts.map(a => "<tr><td>" + esc(a.timestamp) + "</td><td>" + esc(a.compressor_id) +
+          "</td><td>" + esc(describeAlert(a)) + "</td></tr>").join("")
+      : '<tr><td colspan="3">No alerts.</td></tr>';
+
+    document.getElementById("status").textContent =
+      "Updated " + new Date().toLocaleTimeString() + ". Refreshes every " + REFRESH_SECONDS + " seconds.";
+  } catch (e) {
+    document.getElementById("status").textContent =
+      "Could not load data. Check API_URL and that the API is deployed.";
   }
+}
 
-  refresh();
-  setInterval(refresh, REFRESH_SECONDS * 1000);
+load();
+setInterval(load, REFRESH_SECONDS * 1000);
 </script>
 </body>
 </html>
