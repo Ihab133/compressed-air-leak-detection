@@ -10,3 +10,4 @@ certs/
 *.pem
 *.key
 *.crt
+data/
