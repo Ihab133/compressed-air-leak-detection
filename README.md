@@ -74,7 +74,7 @@ The data is **not stored in this repository**. Download it from the link above a
 
 ## 4. Architecture
 
-![Architecture](docs/architecture.png)
+![Architecture](docs/architecture-2.png)
 
 1. **Replay script** (`simulator/replay_metropt.py`) reads the real CSV and publishes each row as an MQTT message to AWS IoT Core over TLS, at an accelerated speed.
 2. **AWS IoT Core** receives the messages on `factory/compressors/+` and applies four rules:
