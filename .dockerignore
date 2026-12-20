@@ -1,0 +1,14 @@
+.venv/
+.git/
+certs/
+data/
+infra/
+docs/
+tests/
+lambda/
+dashboard/
+*.zip
+*.tfstate*
+.terraform/
+__pycache__/
+.pytest_cache/

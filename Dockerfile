@@ -1,0 +1,10 @@
+FROM python:3.12-slim
+
+WORKDIR /app
+
+COPY simulator/requirements.txt simulator/requirements.txt
+RUN pip install --no-cache-dir -r simulator/requirements.txt
+
+COPY simulator/replay_metropt.py simulator/replay_metropt.py
+
+ENTRYPOINT ["python", "simulator/replay_metropt.py"]
