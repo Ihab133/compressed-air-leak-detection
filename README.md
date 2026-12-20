@@ -4,7 +4,7 @@ A cloud pipeline that watches an industrial air compressor and raises an alarm w
 
 ![Dashboard](docs/dashboard.png)
 
-**Stack:** AWS IoT Core (MQTT over TLS), AWS Lambda, Amazon DynamoDB, Amazon S3, API Gateway, Python, Terraform (in progress), plain HTML dashboard.
+**Stack:** AWS IoT Core (MQTT over TLS), AWS Lambda, Amazon DynamoDB, Amazon S3, API Gateway, Python, Terraform, plain HTML dashboard.
 
 ---
 
@@ -99,6 +99,16 @@ The Lambda stores counts in a DynamoDB table (`detector_state`) in **5-minute bu
 
 The alarm flag lives in a special row in the same table and is switched with a conditional update, so **one alert is written per leak**, not one per message.
 
+## Infrastructure as Code
+
+The whole AWS system is defined in Terraform (`infra/main.tf`): tables, S3 bucket, IAM roles with least-privilege permissions, both Lambdas, the four IoT rules, the IoT Thing and policy, and the API Gateway. Nothing in the deployed system was created by clicking.
+
+- **One command builds everything:** `terraform apply` creates all N resources from scratch in about X minutes.
+- **One command removes everything:** `terraform destroy`. The destroy and rebuild cycle was tested end to end.
+- **Drift is visible:** a setting changed by hand in the console shows up in `terraform plan` and can be reverted with `apply`.
+- **Least privilege:** each Lambda has its own small IAM role, and the device policy only allows connecting and publishing to `factory/compressors/*`.
+- **Not managed by Terraform:** the device certificate. It is created once by hand, so that its private key never ends up in the Terraform state. Terraform only attaches the policy and the Thing to it.
+
 ## 5. Results
 
 The detector was first tested offline in Python on the full dataset (train period before 13 Apr 2020, test period 13 Apr to 1 Sep, 141 days), then run through AWS.
@@ -134,7 +144,7 @@ The detector was first tested offline in Python on the full dataset (train perio
 simulator/    replay_metropt.py (real data), simulator.py (simulated demo)
 lambda/       leak_detector.py, leak_api.py
 dashboard/    index.html
-infra/        main.tf (Terraform, partly done)
+infra/        main.tf (Terraform for the whole system)
 docs/         architecture diagram and screenshots
 certs/        device certificates (git-ignored, never commit)
 data/         MetroPT-3 CSV (git-ignored)
@@ -144,37 +154,55 @@ The original simulator (`simulator/simulator.py`, compressors C1 to C3 with a ru
 
 ## 7. Run it yourself
 
-You need an AWS account, an IoT Thing with a certificate and policy, and Python 3.
+You need an AWS account, Terraform, the AWS CLI and Python 3.
+
+**1. Create a device certificate once** in AWS IoT Core (auto-generate it), download the certificate, the private key and the Amazon root CA into `certs/`, and note the certificate ARN.
+
+**2. Deploy the infrastructure:**
 
 ```bash
-# 1. install the MQTT library
+cd infra
+echo 'certificate_arn = "<your certificate ARN>"' > terraform.tfvars
+terraform init
+terraform apply
+terraform output api_url
+```
+
+**3. Replay the 5 June 2020 leak** (8 hours of real data):
+
+```bash
 pip install paho-mqtt
-
-# 2. put your device files in certs/ and the dataset at data/metropt3.csv
-
-# 3. replay the 5 June 2020 leak (8 hours of data)
 python3 simulator/replay_metropt.py \
   --start "2020-06-05 06:00:00" --end "2020-06-05 14:00:00" \
   --endpoint <your-iot-endpoint>.iot.<region>.amazonaws.com
 ```
 
-Useful options: `--speed` (default 300, which is about 30 messages per second), `--id` (compressor name, default `metro1`) and `--dry-run` (print messages without sending).
+Useful options: `--speed` (default 300, about 30 messages per second), `--id` (compressor name, default `metro1`) and `--dry-run` (print messages without sending).
 
-Then open `dashboard/index.html` after setting `API_URL` to your API's invoke URL. After about 3 hours of replayed data in a leak window, the `metro1` card turns red and an alert appears in the table.
+**4. Open the dashboard:** set `API_URL` in `dashboard/index.html` to the `api_url` from step 2 (no slash at the end) and open the file in a browser. After the replay passes about 3 hours of leak data, the `metro1` card turns red and an alert appears in the table.
+
+Download the dataset yourself from the link in section 3 and place it at `data/metropt3.csv`.
 
 ## 8. Security notes
 
-- Device certificates and keys are git-ignored and must never be committed.
-- The S3 bucket created with Terraform blocks all public access.
-- The API currently has **no authentication** and the IoT policy is permissive. Both are demo shortcuts and are on the roadmap.
+- Device certificates and keys are git-ignored and must never be committed. The same goes for `terraform.tfvars` and the Terraform state.
+- The S3 bucket blocks all public access.
+- The IoT policy is least-privilege: the device can only connect and publish to `factory/compressors/*`.
+- Each Lambda has its own IAM role with only the permissions it needs.
+- The API currently has **no authentication**. This is a demo shortcut and is on the roadmap.
+
+## How this was built
+
+I first explored the AWS services by hand in the console (IoT Core, Lambda, DynamoDB, API Gateway, S3) with simulated data, to understand how they fit together. Then I replaced the simulated data with the real MetroPT-3 dataset and rebuilt the whole system in Terraform, deleting the hand-made version afterwards. The commit history shows both stages.
 
 ## 9. Roadmap
 
 - [x] Real-data replay and 3-hour rest-time detector on AWS
 - [x] Alarm state in the API and a red alarm card on the dashboard
-- [ ] Terraform for all resources (currently: two DynamoDB tables and the S3 bucket)
+- [x] Terraform for all resources, with a tested destroy and rebuild
+- [x] Least-privilege IAM roles and IoT policy
 - [ ] CI/CD with GitHub Actions (lint, tests, `terraform validate`, deploy)
 - [ ] Fairer evaluation: tune on three leaks, test on the fourth, report precision and recall
 - [ ] Email or SMS notification when the alarm turns on (Amazon SNS)
-- [ ] API authentication and a least-privilege IoT policy
+- [ ] API authentication
 - [ ] React dashboard with charts of motor current and oil temperature
