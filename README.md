@@ -6,7 +6,7 @@ A cloud pipeline that watches an industrial air compressor and raises an alarm w
 
 ![Dashboard](docs/dashboard.png)
 
-**Stack:** AWS IoT Core (MQTT over TLS), AWS Lambda, Amazon DynamoDB, Amazon S3, API Gateway, Python, Terraform, plain HTML dashboard.
+**Stack:** AWS IoT Core (MQTT over TLS), AWS Lambda, Amazon DynamoDB, Amazon S3, API Gateway, Python, Terraform, Docker, GitHub Actions, plain HTML dashboard.
 
 ---
 
@@ -78,7 +78,7 @@ The data is **not stored in this repository**. Download it from the link above a
 
 ![Architecture](docs/architecture-2.png)
 
-1. **Replay script** (`simulator/replay_metropt.py`) reads the real CSV and publishes each row as an MQTT message to AWS IoT Core over TLS, at an accelerated speed.
+1. **Replay script** (`simulator/replay_metropt.py`) reads the real CSV and publishes each row as an MQTT message to AWS IoT Core over TLS, at an accelerated speed. It can run directly with Python or inside a Docker container.
 2. **AWS IoT Core** receives the messages on `factory/compressors/+` and applies four rules:
    - save every message as a JSON file in **S3** (a raw data archive)
    - keep the latest reading per compressor in **DynamoDB** (`compressor_status`)
@@ -110,6 +110,17 @@ The whole AWS system is defined in Terraform (`infra/main.tf`): tables, S3 bucke
 - **Drift is visible:** a setting changed by hand in the console shows up in `terraform plan` and can be reverted with `apply`.
 - **Least privilege:** each Lambda has its own small IAM role, and the device policy only allows connecting and publishing to `factory/compressors/*`.
 - **Not managed by Terraform:** the device certificate. It is created once by hand, so that its private key never ends up in the Terraform state. Terraform only attaches the policy and the Thing to it.
+
+## Testing and continuous integration
+
+**Unit tests** (`tests/test_leak_detector.py`, run with `pytest`) check the detector logic with generated compressor data and an in-memory replacement for DynamoDB, so they need no AWS account and no dataset. They cover: messages without motor current are skipped, no judgement without enough data, a healthy compressor never alarms, a leaking compressor raises exactly one alert after about 2.7 hours, the alarm clears after a repair and a second leak raises a second alert, the 1 A threshold, separate compressors, and gaps in the data.
+
+**GitHub Actions** (`.github/workflows/ci.yml`) runs on every push and pull request, in two independent jobs:
+
+- **Unit tests:** installs the dev tools and runs `pytest`.
+- **Terraform checks:** `terraform fmt -check` and `terraform validate`. This job needs no AWS access.
+
+This is continuous **integration**. Automatic **deployment** to AWS is not set up yet and is on the roadmap.
 
 ## 5. Results
 
@@ -143,20 +154,24 @@ The detector was first tested offline in Python on the full dataset (train perio
 ## 6. Repository layout
 
 ```
-simulator/    replay_metropt.py (real data), simulator.py (simulated demo)
-lambda/       leak_detector.py, leak_api.py
-dashboard/    index.html
-infra/        main.tf (Terraform for the whole system)
-docs/         architecture diagram and screenshots
-certs/        device certificates (git-ignored, never commit)
-data/         MetroPT-3 CSV (git-ignored)
+.github/workflows/   ci.yml (GitHub Actions)
+simulator/           replay_metropt.py (real data), simulator.py (simulated demo)
+lambda/              leak_detector.py, leak_api.py
+dashboard/           index.html
+infra/               main.tf (Terraform for the whole system)
+tests/               test_leak_detector.py
+docs/                architecture diagram and screenshots
+Dockerfile           image for the replay script
+requirements-dev.txt tools for the tests
+certs/               device certificates (git-ignored, never commit)
+data/                MetroPT-3 CSV (git-ignored)
 ```
 
 The original simulator (`simulator/simulator.py`, compressors C1 to C3 with a rule for idle air flow) is kept as a demo. The real-data path is the main result.
 
 ## 7. Run it yourself
 
-You need an AWS account, Terraform, the AWS CLI and Python 3.
+You need an AWS account, Terraform, the AWS CLI and Python 3 (or Docker for the replay).
 
 **1. Create a device certificate once** in AWS IoT Core (auto-generate it), download the certificate, the private key and the Amazon root CA into `certs/`, and note the certificate ARN.
 
@@ -179,18 +194,41 @@ python3 simulator/replay_metropt.py \
   --endpoint <your-iot-endpoint>.iot.<region>.amazonaws.com
 ```
 
-Useful options: `--speed` (default 300, about 30 messages per second), `--id` (compressor name, default `metro1`) and `--dry-run` (print messages without sending).
+Useful options: `--speed` (default 300, about 30 messages per second), `--id` (compressor name, default `metro1`) and `--dry-run`.
+
+**Alternative: run the replay in Docker** (no Python needed):
+
+```bash
+docker build -t leak-replay .
+docker run --rm \
+  -v "$PWD/certs:/app/certs:ro" \
+  -v "$PWD/data:/app/data:ro" \
+  leak-replay \
+  --start "2020-06-05 06:00:00" --end "2020-06-05 14:00:00" \
+  --endpoint <your-iot-endpoint>.iot.<region>.amazonaws.com
+```
+
+The certificates and the dataset are mounted read-only and are never stored in the image.
 
 **4. Open the dashboard:** set `API_URL` in `dashboard/index.html` to the `api_url` from step 2 (no slash at the end) and open the file in a browser. After the replay passes about 3 hours of leak data, the `metro1` card turns red and an alert appears in the table.
+
+**5. Run the tests:**
+
+```bash
+pip install -r requirements-dev.txt
+python3 -m pytest tests
+```
 
 Download the dataset yourself from the link in section 3 and place it at `data/metropt3.csv`.
 
 ## 8. Security notes
 
 - Device certificates and keys are git-ignored and must never be committed. The same goes for `terraform.tfvars` and the Terraform state.
+- Certificates and data are never baked into the Docker image. A `.dockerignore` keeps them out, and they are mounted read-only at run time.
 - The S3 bucket blocks all public access.
 - The IoT policy is least-privilege: the device can only connect and publish to `factory/compressors/*`.
 - Each Lambda has its own IAM role with only the permissions it needs.
+- The CI pipeline has no AWS credentials and cannot change the deployed system.
 - The API currently has **no authentication**. This is a demo shortcut and is on the roadmap.
 
 ## How this was built
@@ -203,8 +241,13 @@ I first explored the AWS services by hand in the console (IoT Core, Lambda, Dyna
 - [x] Alarm state in the API and a red alarm card on the dashboard
 - [x] Terraform for all resources, with a tested destroy and rebuild
 - [x] Least-privilege IAM roles and IoT policy
-- [x] CI/CD with GitHub Actions (lint, tests, `terraform validate`, deploy)
+- [x] Unit tests for the detector
+- [x] Continuous integration with GitHub Actions (tests and Terraform checks)
+- [x] Docker image for the replay script
+- [ ] Amazon ECR and the detector Lambda as a container image
+- [ ] Automatic deployment from GitHub Actions to AWS (OIDC, no stored keys)
+- [ ] Regression test on small slices of the real data
 - [ ] Fairer evaluation: tune on three leaks, test on the fourth, report precision and recall
-- [ ] Email or SMS notification when the alarm turns on (Amazon SNS)
+- [ ] CloudWatch alarms and an email notification when the leak alarm turns on (Amazon SNS)
 - [ ] API authentication
 - [ ] React dashboard with charts of motor current and oil temperature
