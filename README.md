@@ -1,5 +1,7 @@
 # Compressed Air Leak Detection on AWS
 
+![CI](https://github.com/Ihab133/compressed-air-leak-detection/actions/workflows/ci.yml/badge.svg)
+
 A cloud pipeline that watches an industrial air compressor and raises an alarm when the machine shows the pattern of a **compressed air leak**. It is validated on **real sensor data** from a metro train compressor (MetroPT-3), replayed into AWS IoT Core.
 
 ![Dashboard](docs/dashboard.png)
