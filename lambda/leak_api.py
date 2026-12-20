@@ -1,12 +1,14 @@
 import json
 from decimal import Decimal
 
+
 import boto3
+import os
 
 dynamodb = boto3.resource("dynamodb")
-status_table = dynamodb.Table("compressor_status")
-alerts_table = dynamodb.Table("leak_alerts")
-state_table = dynamodb.Table("detector_state")
+status_table = dynamodb.Table(os.environ.get("STATUS_TABLE", "compressor_status"))
+alerts_table = dynamodb.Table(os.environ.get("ALERTS_TABLE", "leak_alerts"))
+state_table = dynamodb.Table(os.environ.get("STATE_TABLE", "detector_state"))
 
 ALARM_KEY = -1  # the special row where the detector keeps "alarm is on"
 

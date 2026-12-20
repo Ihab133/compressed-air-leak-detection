@@ -11,3 +11,6 @@ certs/
 *.key
 *.crt
 data/
+
+infra/*.zip
+*.tfvars
