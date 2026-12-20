@@ -19,6 +19,8 @@ ALARM_KEY = -1  # special row in the state table that remembers "alarm is on"
 dynamodb = boto3.resource("dynamodb")
 state = dynamodb.Table(os.environ.get("STATE_TABLE", "detector_state"))
 alerts = dynamodb.Table(os.environ.get("ALERTS_TABLE", "leak_alerts"))
+sns = boto3.client("sns")
+SNS_TOPIC_ARN = os.environ.get("SNS_TOPIC_ARN")
 
 
 def add_reading(compressor_id, bucket, is_off):
@@ -57,6 +59,27 @@ def switch_alarm(compressor_id, turn_on):
         raise
 
 
+def notify(compressor_id, timestamp, off_share):
+    """Send an email through SNS. A failure here must never stop the detector."""
+    if not SNS_TOPIC_ARN:
+        return
+    try:
+        sns.publish(
+            TopicArn=SNS_TOPIC_ARN,
+            Subject=f"Leak alarm: {compressor_id} is not resting",
+            Message=(
+                f"Compressor {compressor_id} raised a not-resting alarm.\n\n"
+                f"Data time: {timestamp}\n"
+                f"Share of time switched off in the last {WINDOW_HOURS:g} hours: "
+                f"{off_share * 100:.1f} percent (alarm below {ALARM_BELOW * 100:.0f} percent).\n\n"
+                "A healthy compressor rests about half of the time. "
+                "A compressor that stops resting often has a compressed air leak."
+            ),
+        )
+    except ClientError as error:
+        print(f"Could not send notification: {error}")
+
+
 def lambda_handler(event, context):
     if "Motor_current" not in event:
         return {"status": "skipped", "reason": "no Motor_current in message"}
@@ -91,6 +114,7 @@ def lambda_handler(event, context):
                     "threshold": Decimal(str(ALARM_BELOW)),
                 }
             )
+            notify(compressor_id, event["timestamp"], off_share)
             return {"status": "ALARM", "off_share": off_share}
         return {"status": "alarm already on", "off_share": off_share}
 

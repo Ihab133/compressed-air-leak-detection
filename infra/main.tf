@@ -11,6 +11,7 @@ provider "aws" {
   region = "eu-north-1"
 }
 
+# ---------- DynamoDB tables ----------
 resource "aws_dynamodb_table" "status" {
   name         = "compressor_status_tf"
   billing_mode = "PAY_PER_REQUEST"
@@ -38,17 +39,6 @@ resource "aws_dynamodb_table" "alerts" {
     type = "S"
   }
 }
-resource "aws_s3_bucket" "readings" {
-  bucket = "ihab-leak-detection-readings-tf-2026"
-}
-
-resource "aws_s3_bucket_public_access_block" "readings" {
-  bucket                  = aws_s3_bucket.readings.id
-  block_public_acls       = true
-  block_public_policy     = true
-  ignore_public_acls      = true
-  restrict_public_buckets = true
-}
 
 resource "aws_dynamodb_table" "detector_state" {
   name         = "detector_state_tf"
@@ -66,6 +56,20 @@ resource "aws_dynamodb_table" "detector_state" {
     type = "N"
   }
 }
+
+# ---------- S3 bucket ----------
+resource "aws_s3_bucket" "readings" {
+  bucket = "ihab-leak-detection-readings-tf-2026"
+}
+
+resource "aws_s3_bucket_public_access_block" "readings" {
+  bucket                  = aws_s3_bucket.readings.id
+  block_public_acls       = true
+  block_public_policy     = true
+  ignore_public_acls      = true
+  restrict_public_buckets = true
+}
+
 # ---------- IAM role for the detector Lambda ----------
 resource "aws_iam_role" "detector" {
   name = "leak_detector_role_tf"
@@ -101,6 +105,12 @@ resource "aws_iam_role_policy" "detector_data" {
         Effect   = "Allow"
         Action   = ["dynamodb:PutItem"]
         Resource = aws_dynamodb_table.alerts.arn
+      },
+      # NEW: allowed to send emails through this one topic only
+      {
+        Effect   = "Allow"
+        Action   = ["sns:Publish"]
+        Resource = aws_sns_topic.alerts.arn
       }
     ]
   })
@@ -145,6 +155,7 @@ resource "aws_iam_role_policy" "api_data" {
     ]
   })
 }
+
 # ---------- detector Lambda ----------
 data "archive_file" "detector" {
   type        = "zip"
@@ -163,11 +174,13 @@ resource "aws_lambda_function" "detector" {
 
   environment {
     variables = {
-      STATE_TABLE  = aws_dynamodb_table.detector_state.name
-      ALERTS_TABLE = aws_dynamodb_table.alerts.name
+      STATE_TABLE   = aws_dynamodb_table.detector_state.name
+      ALERTS_TABLE  = aws_dynamodb_table.alerts.name
+      SNS_TOPIC_ARN = aws_sns_topic.alerts.arn # NEW
     }
   }
 }
+
 # ---------- IoT rule: real-data messages go to the detector ----------
 resource "aws_iot_topic_rule" "not_resting" {
   name        = "detect_not_resting_tf"
@@ -187,6 +200,7 @@ resource "aws_lambda_permission" "iot_invoke_detector" {
   principal     = "iot.amazonaws.com"
   source_arn    = aws_iot_topic_rule.not_resting.arn
 }
+
 # ---------- API Lambda ----------
 data "archive_file" "api" {
   type        = "zip"
@@ -254,6 +268,7 @@ resource "aws_lambda_permission" "apigw_invoke_api" {
 output "api_url" {
   value = aws_apigatewayv2_api.api.api_endpoint
 }
+
 # ---------- role that lets IoT rules write to S3 and DynamoDB ----------
 resource "aws_iam_role" "iot_rules" {
   name = "iot_rules_role_tf"
@@ -332,6 +347,7 @@ resource "aws_iot_topic_rule" "idle_leak" {
     }
   }
 }
+
 # ---------- IoT Thing, policy and attachments ----------
 variable "certificate_arn" {
   description = "ARN of the existing IoT device certificate"
@@ -373,4 +389,20 @@ resource "aws_iot_policy_attachment" "device" {
 resource "aws_iot_thing_principal_attachment" "device" {
   thing     = aws_iot_thing.device.name
   principal = var.certificate_arn
+}
+
+# ---------- email alerts ----------
+variable "alert_email" {
+  description = "Email address that receives the leak alarms"
+  type        = string
+}
+
+resource "aws_sns_topic" "alerts" {
+  name = "leak-alerts"
+}
+
+resource "aws_sns_topic_subscription" "email" {
+  topic_arn = aws_sns_topic.alerts.arn
+  protocol  = "email"
+  endpoint  = var.alert_email
 }
