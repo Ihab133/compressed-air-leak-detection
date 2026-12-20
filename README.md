@@ -203,7 +203,7 @@ I first explored the AWS services by hand in the console (IoT Core, Lambda, Dyna
 - [x] Alarm state in the API and a red alarm card on the dashboard
 - [x] Terraform for all resources, with a tested destroy and rebuild
 - [x] Least-privilege IAM roles and IoT policy
-- [ ] CI/CD with GitHub Actions (lint, tests, `terraform validate`, deploy)
+- [x] CI/CD with GitHub Actions (lint, tests, `terraform validate`, deploy)
 - [ ] Fairer evaluation: tune on three leaks, test on the fourth, report precision and recall
 - [ ] Email or SMS notification when the alarm turns on (Amazon SNS)
 - [ ] API authentication
